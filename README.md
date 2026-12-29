@@ -24,7 +24,19 @@ Each detected object gets:
 ```bash
 python -m maskmaker photo.jpg            # outputs to photo_assets/
 python -m maskmaker a.jpg b.jpg --conf 0.4 --out ~/Desktop/cutouts
+python -m maskmaker sketch.png --mode drawing   # force silhouette mode
+python -m maskmaker photo.jpg --json    # machine-readable output
 ```
+
+### Photos vs. drawings (`--mode`)
+
+- `auto` (default): inspects the image border. If the background is flat and
+  uniform (e.g. a white sheet), it uses **silhouette mode**; otherwise the full
+  YOLO + SAM 2 pipeline.
+- `photo`: always YOLO + SAM 2 (best for real photos).
+- `drawing`: always silhouette mode — thresholds the flat background, finds
+  contours, and cuts each drawn object out as one piece. Fast (~1 s), no models
+  needed, and handles sketches where YOLO gets confused.
 
 ## Building a standalone app (for the uncle's computer)
 
@@ -41,7 +53,8 @@ without internet, download both files (from ultralytics' release pages) and plac
 them in the app folder before first launch, or pre-run the CLI once on that machine.
 
 ## Notes / limitations
-- Only the 80 COCO object classes (person, car, dog, bus, chair…) — no "crowd",
-  no abstract stuff.
-- Overlapping objects may get one combined mask.
-- CPU-only is fine: ~7–9 s per photo.
+- Photo mode: only the 80 COCO object classes (person, car, dog, bus, chair…) —
+  no "crowd", no abstract stuff. Overlapping objects may get one combined mask.
+- Drawing mode: one cutout per connected drawn shape; overlapping strokes in the
+  same drawing become a single piece. Works best on flat backgrounds.
+- CPU-only is fine: ~11 s per photo, ~1 s per drawing.

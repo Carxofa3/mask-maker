@@ -81,10 +81,93 @@ def clean_mask(mask: np.ndarray, kernel: int = 5) -> np.ndarray:
     return m
 
 
-def segment(image_path: str | Path, conf: float = 0.25, cleanup: bool = True) -> tuple[Image.Image, list[Detection]]:
-    """Run YOLO + SAM 2 on an image. Returns (PIL image, detections with masks)."""
+def _background_kind(img: Image.Image) -> tuple[str | None, np.ndarray]:
+    """Heuristic: is this a drawing on a flat background?
+
+    Returns (kind, bg_color) where kind is 'light'/'dark'/None. None means
+    a busy photo background -> use the normal YOLO+SAM path.
+    """
+    small = np.array(img.convert("RGB").resize((256, 256))).astype(np.float32)
+    # border strip = outer 8% of each side
+    h, w = small.shape[:2]
+    b = max(4, int(0.08 * min(h, w)))
+    border = np.concatenate([
+        small[:b].reshape(-1, 3), small[-b:].reshape(-1, 3),
+        small[:, :b].reshape(-1, 3), small[:, -b:].reshape(-1, 3)])
+    # flat = most border pixels cluster around one color (robust to scan edges,
+    # vignetting, JPEG noise — unlike a plain std test)
+    bg = np.median(border, axis=0)
+    dist = np.sqrt(((border - bg) ** 2).sum(axis=1))
+    if (dist > 40).mean() > 0.25:
+        return None, bg
+    lum = bg.mean()
+    return ("light" if lum > 140 else "dark"), bg
+
+
+def silhouette_segment(img: Image.Image, min_area_frac: float = 0.01,
+                       dist_thresh: float = 45.0) -> list[Detection]:
+    """Segment a drawing/scan by distance from the flat background color.
+
+    No neural nets: connected components of "not background" pixels, holes
+    filled, specks dropped. Works for sketches, cartoons, logos, screenshots.
+    """
+    from scipy import ndimage
+
+    arr = np.array(img.convert("RGB")).astype(np.float32)
+    kind, bg = _background_kind(img)
+    if kind is None:  # not flat -> treat everything as foreground-ish
+        bg = np.array([255, 255, 255], dtype=np.float32)
+    dist = np.sqrt(((arr - bg) ** 2).sum(axis=2))
+    fg = dist > dist_thresh
+    # merge stroke gaps, then remove noise
+    fg = ndimage.binary_closing(fg, structure=np.ones((5, 5)))
+    fg = ndimage.binary_opening(fg, structure=np.ones((3, 3)))
+    labels, n = ndimage.label(fg)
+    if n == 0:
+        return []
+    sizes = ndimage.sum(fg, labels, range(1, n + 1))
+    max_area = float(sizes.max())
+    dets = []
+    for i in np.argsort(sizes)[::-1]:
+        comp = labels == (i + 1)
+        area = float(sizes[i])
+        if area < max_area * min_area_frac:
+            break  # rest are smaller, all below threshold
+        comp = ndimage.binary_fill_holes(comp)
+        comp = clean_mask(comp)
+        if comp.sum() < max_area * min_area_frac:
+            continue
+        ys, xs = np.where(comp)
+        dets.append(Detection(
+            label="drawing",
+            conf=0.9,
+            bbox=(float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())),
+            mask=comp,
+        ))
+    return dets
+
+
+def segment(image_path: str | Path, conf: float = 0.25, cleanup: bool = True,
+            mode: str = "auto") -> tuple[Image.Image, list[Detection]]:
+    """Run the pipeline on an image. Returns (PIL image, detections with masks).
+
+    mode: 'auto' (default) picks silhouette segmentation for drawings on flat
+    backgrounds and YOLO+SAM 2 for photos; 'photo' and 'drawing' force a path.
+    """
     image_path = Path(image_path)
     img = Image.open(image_path).convert("RGB")
+
+    if mode == "drawing":
+        return img, silhouette_segment(img)
+    if mode == "auto":
+        kind, _ = _background_kind(img)
+        if kind is not None:
+            dets = silhouette_segment(img)
+            covered = sum(int(d.mask.sum()) for d in dets) if dets else 0
+            # a drawing is mostly background; if "foreground" fills the frame
+            # this is really a photo with a plain backdrop -> use YOLO+SAM
+            if dets and covered < 0.6 * img.width * img.height:
+                return img, dets
     yolo, sam = _models()
 
     det = yolo.predict(str(image_path), verbose=False, conf=conf)[0]

@@ -30,6 +30,12 @@ class MaskMakerApp:
         top.pack(fill="x")
         self.pick_btn = ttk.Button(top, text="📷  Choose a photo…", command=self.pick_image)
         self.pick_btn.pack(side="left")
+        self.mode = tk.StringVar(value="Auto")
+        modes = ["Auto", "Photo", "Drawing"]
+        mode_box = ttk.Combobox(top, textvariable=self.mode, values=modes,
+                                state="readonly", width=8)
+        mode_box.pack(side="left", padx=(15, 0))
+        ttk.Label(top, text="(Auto: photo or drawing)", font=("", 8)).pack(side="left", padx=(4, 0))
         self.status = ttk.Label(top, text="Pick a photo to start.", font=("", 11))
         self.status.pack(side="left", padx=15)
 
@@ -58,7 +64,8 @@ class MaskMakerApp:
 
     def _process(self, path: str):
         try:
-            img, dets = segment(path)
+            mode = {"Auto": "auto", "Photo": "photo", "Drawing": "drawing"}[self.mode.get()]
+            img, dets = segment(path, mode=mode)
             self.root.after(0, self._show_results, img, dets)
         except Exception as e:  # noqa: BLE001
             self.root.after(0, lambda: self.status.config(text="Something went wrong."))

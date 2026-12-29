@@ -16,6 +16,8 @@ def main(argv=None):
     ap.add_argument("images", nargs="+", help="image files to process")
     ap.add_argument("--out", default=None, help="output folder (default: next to each image)")
     ap.add_argument("--conf", type=float, default=0.25, help="detection confidence threshold")
+    ap.add_argument("--mode", choices=["auto", "photo", "drawing"], default="auto",
+                    help="auto: pick by image type (default); drawing: force sketch/silhouette mode")
     ap.add_argument("--no-cleanup", action="store_true", help="skip mask despeckle/cleanup")
     ap.add_argument("--labels", default=None,
                     help="comma-separated whitelist of COCO labels to keep (e.g. person,car)")
@@ -31,7 +33,7 @@ def main(argv=None):
             print(f"skip (not found): {p}", file=sys.stderr)
             continue
         t0 = time.time()
-        img, dets = segment(p, conf=args.conf, cleanup=not args.no_cleanup)
+        img, dets = segment(p, conf=args.conf, cleanup=not args.no_cleanup, mode=args.mode)
         if keep is not None:
             dets = [d for d in dets if d.label.lower() in keep]
         if args.max > 0:
