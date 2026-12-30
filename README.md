@@ -58,3 +58,14 @@ them in the app folder before first launch, or pre-run the CLI once on that mach
 - Drawing mode: one cutout per connected drawn shape; overlapping strokes in the
   same drawing become a single piece. Works best on flat backgrounds.
 - CPU-only is fine: ~11 s per photo, ~1 s per drawing.
+
+## License
+
+Mask Maker's source code is licensed under the [MIT License](LICENSE) — free to use, modify, and redistribute with attribution.
+
+### Third-party components & prebuilt releases
+Prebuilt standalone releases bundle third-party libraries and model weights under their respective licenses:
+- **Ultralytics / YOLOv8** (`yolov8s.pt`): [AGPL-3.0](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) (redistributed standalone binaries bundling Ultralytics are subject to AGPL-3.0; full source code is available in this repository)
+- **Meta SAM 2.1** (`sam2.1_b.pt`): [Apache-2.0](https://github.com/facebookresearch/sam2/blob/main/LICENSE)
+- **PyTorch / TorchVision / SciPy**: BSD-3-Clause
+- **Pillow**: MIT-CMU
