@@ -1,10 +1,10 @@
-# Build a standalone Windows .exe (run on a Windows machine with Python 3.10-3.12):
-#   pip install pyinstaller
-#   build_windows.bat
-# Produces dist/MaskMaker/MaskMaker.exe — copy the whole folder to the target PC.
-# NOTE: run it once with a console to let it download the models, or pre-download
-# yolov8s.pt + sam2.1_b.pt into the folder (see README "Offline models").
 @echo off
+REM Build a standalone Windows .exe (run on a Windows machine with Python 3.10-3.12):
+REM   pip install pyinstaller
+REM   build_windows.bat
+REM Produces dist/MaskMaker/MaskMaker.exe — copy the whole folder to the target PC.
+REM NOTE: run it once with a console to let it download the models, or pre-download
+REM yolov8s.pt + sam2.1_b.pt into the folder (see README "Offline models").
 pyinstaller --noconfirm --onedir --windowed --name MaskMaker ^
   --collect-all ultralytics ^
   --collect-all torch ^

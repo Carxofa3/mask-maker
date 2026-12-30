@@ -22,6 +22,7 @@ class MaskMakerApp:
         root.geometry("900x640")
 
         self.image_path: str | None = None
+        self.source_image: Image.Image | None = None
         self.detections = []
         self.pil_images: dict[str, Image.Image] = {}
         self._photo = None  # keep tkinter ref alive
@@ -32,9 +33,10 @@ class MaskMakerApp:
         self.pick_btn.pack(side="left")
         self.mode = tk.StringVar(value="Auto")
         modes = ["Auto", "Photo", "Drawing"]
-        mode_box = ttk.Combobox(top, textvariable=self.mode, values=modes,
-                                state="readonly", width=8)
-        mode_box.pack(side="left", padx=(15, 0))
+        self.mode_box = ttk.Combobox(top, textvariable=self.mode, values=modes,
+                                     state="readonly", width=8)
+        self.mode_box.pack(side="left", padx=(15, 0))
+        self.mode_box.bind("<<ComboboxSelected>>", self._on_mode_change)
         ttk.Label(top, text="(Auto: photo or drawing)", font=("", 8)).pack(side="left", padx=(4, 0))
         self.status = ttk.Label(top, text="Pick a photo to start.", font=("", 11))
         self.status.pack(side="left", padx=15)
@@ -58,24 +60,46 @@ class MaskMakerApp:
         if not path:
             return
         self.image_path = path
-        self.status.config(text=f"Processing {Path(path).name}… (first run downloads models, be patient)")
-        self.pick_btn.config(state="disabled")
-        threading.Thread(target=self._process, args=(path,), daemon=True).start()
+        self._start_processing(path)
 
-    def _process(self, path: str):
+    def _on_mode_change(self, _event=None):
+        if self.image_path and str(self.pick_btn["state"]) != "disabled":
+            self._start_processing(self.image_path)
+
+    def _start_processing(self, path: str):
+        self.source_image = None
+        self.detections = []
+        self.save_btn.config(state="disabled")
+        self.pick_btn.config(state="disabled")
+        self.mode_box.config(state="disabled")
+        self.status.config(text=f"Processing {Path(path).name}… (first run downloads models, be patient)")
+        mode = {"Auto": "auto", "Photo": "photo", "Drawing": "drawing"}[self.mode.get()]
+        threading.Thread(target=self._process, args=(path, mode), daemon=True).start()
+
+    def _process(self, path: str, mode: str):
         try:
-            mode = {"Auto": "auto", "Photo": "photo", "Drawing": "drawing"}[self.mode.get()]
             img, dets = segment(path, mode=mode)
             self.root.after(0, self._show_results, img, dets)
         except Exception as e:  # noqa: BLE001
-            self.root.after(0, lambda: self.status.config(text="Something went wrong."))
-            messagebox.showerror("Mask Maker", f"Could not process the image:\n{e}")
+            self.root.after(0, self._show_error, str(e))
+
+    def _show_error(self, msg: str):
+        self.pick_btn.config(state="normal")
+        self.mode_box.config(state="readonly")
+        self.save_btn.config(state="disabled")
+        self.status.config(text="Something went wrong.")
+        messagebox.showerror("Mask Maker", f"Could not process the image:\n{msg}")
 
     def _show_results(self, img: Image.Image, dets):
         self.pick_btn.config(state="normal")
+        self.mode_box.config(state="readonly")
+        self.source_image = img
         self.detections = dets
         if not dets:
-            self.status.config(text="Nothing detected — try another photo.")
+            self.canvas.delete("all")
+            self._photo = None
+            self.save_btn.config(state="disabled")
+            self.status.config(text="Nothing detected — try another photo or switch mode.")
             return
         from .pipeline import overlay_preview
 
@@ -91,15 +115,12 @@ class MaskMakerApp:
         self.save_btn.config(state="normal")
 
     def save_cutouts(self):
-        if not self.image_path or not self.detections:
+        if not self.image_path or not self.detections or self.source_image is None:
             return
         folder = filedialog.askdirectory(title="Where to save the cutouts?")
         if not folder:
             return
-        from PIL import Image as PILImage
-
-        img = PILImage.open(self.image_path).convert("RGB")
-        out = export_all(self.image_path, img, self.detections, folder)
+        out = export_all(self.image_path, self.source_image, self.detections, folder)
         self.status.config(text=f"Saved to {out}")
         messagebox.showinfo("Mask Maker", f"Cutouts saved in:\n{out}\n\nEach object has:\n"
                                           "• a transparent cutout PNG\n• a black/white matte for GIMP/Photoshop")

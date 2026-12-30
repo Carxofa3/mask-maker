@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+build-venv/
+
+# Packaging / build artifacts
+build/
+dist/
+*.zip
+*.log
+
+# Model weights (large binaries)
+*.pt
+models/
+
+# Local test outputs & nested repo
+test-out/
+_ghrepo/

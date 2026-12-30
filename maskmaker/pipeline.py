@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 @dataclass
@@ -64,20 +64,25 @@ def _models():
     return _yolo, _sam
 
 
-def clean_mask(mask: np.ndarray, kernel: int = 5) -> np.ndarray:
+def clean_mask(mask: np.ndarray, kernel: int = 5, min_component_frac: float = 0.005) -> np.ndarray:
     """Despeckle + smooth a binary mask with morphological open/close."""
     from scipy import ndimage
 
-    m = mask.astype(bool)
+    raw = mask.astype(bool)
+    if not raw.any():
+        return raw
     # remove tiny specks (holes and islands)
-    m = ndimage.binary_opening(m, structure=np.ones((kernel, kernel)))
+    m = ndimage.binary_opening(raw, structure=np.ones((kernel, kernel)))
     m = ndimage.binary_closing(m, structure=np.ones((kernel, kernel)))
-    # drop components smaller than 0.5% of the largest one
+    if not m.any():
+        return raw  # avoid erasing tiny/thin objects completely
+    # drop components smaller than min_component_frac (default 0.5%) of the largest one
     labels, n = ndimage.label(m)
     if n > 1:
         sizes = ndimage.sum(m, labels, range(1, n + 1))
-        keep = np.argmax(sizes) + 1
-        m = labels == keep
+        threshold = float(np.max(sizes)) * min_component_frac
+        keep_ids = np.where(sizes >= threshold)[0] + 1
+        m = np.isin(labels, keep_ids)
     return m
 
 
@@ -105,7 +110,8 @@ def _background_kind(img: Image.Image) -> tuple[str | None, np.ndarray]:
 
 
 def silhouette_segment(img: Image.Image, min_area_frac: float = 0.01,
-                       dist_thresh: float = 45.0) -> list[Detection]:
+                       dist_thresh: float = 45.0,
+                       bg_info: tuple[str | None, np.ndarray] | None = None) -> list[Detection]:
     """Segment a drawing/scan by distance from the flat background color.
 
     No neural nets: connected components of "not background" pixels, holes
@@ -114,7 +120,7 @@ def silhouette_segment(img: Image.Image, min_area_frac: float = 0.01,
     from scipy import ndimage
 
     arr = np.array(img.convert("RGB")).astype(np.float32)
-    kind, bg = _background_kind(img)
+    kind, bg = bg_info if bg_info is not None else _background_kind(img)
     if kind is None:  # not flat -> treat everything as foreground-ish
         bg = np.array([255, 255, 255], dtype=np.float32)
     dist = np.sqrt(((arr - bg) ** 2).sum(axis=2))
@@ -155,14 +161,14 @@ def segment(image_path: str | Path, conf: float = 0.25, cleanup: bool = True,
     backgrounds and YOLO+SAM 2 for photos; 'photo' and 'drawing' force a path.
     """
     image_path = Path(image_path)
-    img = Image.open(image_path).convert("RGB")
+    img = ImageOps.exif_transpose(Image.open(image_path)).convert("RGB")
 
     if mode == "drawing":
         return img, silhouette_segment(img)
     if mode == "auto":
-        kind, _ = _background_kind(img)
-        if kind is not None:
-            dets = silhouette_segment(img)
+        bg_info = _background_kind(img)
+        if bg_info[0] is not None:
+            dets = silhouette_segment(img, bg_info=bg_info)
             covered = sum(int(d.mask.sum()) for d in dets) if dets else 0
             # a drawing is mostly background; if "foreground" fills the frame
             # this is really a photo with a plain backdrop -> use YOLO+SAM
@@ -170,7 +176,7 @@ def segment(image_path: str | Path, conf: float = 0.25, cleanup: bool = True,
                 return img, dets
     yolo, sam = _models()
 
-    det = yolo.predict(str(image_path), verbose=False, conf=conf)[0]
+    det = yolo.predict(img, verbose=False, conf=conf)[0]
     boxes = det.boxes.xyxy.cpu().numpy()
     classes = det.boxes.cls.cpu().numpy().astype(int)
     confs = det.boxes.conf.cpu().numpy()
@@ -179,14 +185,23 @@ def segment(image_path: str | Path, conf: float = 0.25, cleanup: bool = True,
     if len(boxes) == 0:
         return img, []
 
-    out = sam.predict(str(image_path), bboxes=boxes, verbose=False)[0]
+    out = sam.predict(img, bboxes=boxes, verbose=False)[0]
+    if out.masks is None or len(out.masks.data) == 0:
+        return img, []
     masks = out.masks.data.cpu().numpy()
 
     detections = []
-    for i in range(len(boxes)):
+    for i in range(min(len(boxes), len(masks))):
         mask = masks[i] > 0.5
+        if mask.shape != (img.height, img.width):
+            mask_img = Image.fromarray(mask.astype(np.uint8) * 255).resize(
+                (img.width, img.height), Image.Resampling.NEAREST
+            )
+            mask = np.array(mask_img) > 127
         if cleanup:
             mask = clean_mask(mask)
+        if not mask.any():
+            continue
         detections.append(Detection(
             label=str(names[i]),
             conf=float(confs[i]),
@@ -219,14 +234,13 @@ def overlay_preview(img: Image.Image, detections: list[Detection]) -> Image.Imag
 
     colors = [(230, 25, 25), (245, 130, 48), (255, 255, 25), (0, 130, 200),
               (240, 50, 230), (70, 240, 240), (230, 245, 180), (245, 245, 240)]
-    base = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    arr = np.zeros((img.height, img.width, 4), dtype=np.uint8)
     for i, d in enumerate(detections):
         if d.mask is None:
             continue
         col = colors[i % len(colors)]
-        arr = np.array(base)
         arr[d.mask] = [*col, 110]
-        base = Image.fromarray(arr)
+    base = Image.fromarray(arr, "RGBA")
     out = Image.alpha_composite(img.convert("RGBA"), base).convert("RGB")
     draw = ImageDraw.Draw(out)
     for i, d in enumerate(detections):
