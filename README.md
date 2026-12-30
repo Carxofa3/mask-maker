@@ -38,7 +38,7 @@ python -m maskmaker photo.jpg --json    # machine-readable output
   contours, and cuts each drawn object out as one piece. Fast (~1 s), no models
   needed, and handles sketches where YOLO gets confused.
 
-## Building a standalone app (for the uncle's computer)
+## Building a standalone app
 
 PyInstaller must run **on the same OS/arch as the target**:
 - Windows PC → run `build_windows.bat` on a Windows machine
